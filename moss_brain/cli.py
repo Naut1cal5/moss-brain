@@ -43,16 +43,19 @@ def _client() -> MossClient:
 
 
 async def _session():
-    return await _client().session(
+    from .store import restore
+
+    session = await _client().session(
         index_name=os.environ.get("BRAIN_INDEX", "brain")
     )
+    restore(session)  # load local snapshot when BRAIN_STORAGE=local
+    return session
 
 
 def cmd_init(_args):
     env = Path.cwd() / ".env"
     existing = env.read_text() if env.exists() else ""
     print("moss-brain setup — grab free keys at https://moss.dev (takes ~1 min)\n")
-    added = []
     for k in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY"):
         if k in existing:
             print(f"  {k} already set — keeping it")
@@ -61,7 +64,14 @@ def cmd_init(_args):
         if not v:
             sys.exit("aborted — no value entered")
         existing = (existing.rstrip() + f"\n{k}={v}\n").lstrip()
-        added.append(k)
+    if "BRAIN_STORAGE" not in existing:
+        print("\nWhere should your brain live?\n"
+              "  1) local — everything stays on this machine (~/.moss-brain)\n"
+              "  2) cloud — pushed to your private Moss project (resume on any device)")
+        choice = input("  choose [1/2, default 1]: ").strip()
+        storage = "cloud" if choice == "2" else "local"
+        existing = existing.rstrip() + f"\nBRAIN_STORAGE={storage}\n"
+        print(f"  BRAIN_STORAGE={storage}")
     env.write_text(existing)
     print(f"\nSaved {env}\nNext steps:\n"
           "  moss-brain ingest ~/Documents/notes    # index anything\n"
@@ -83,7 +93,8 @@ def cmd_remember(args):
         doc_id = hashlib.md5(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
         await session.add_docs([DocumentInfo(
             id=doc_id, text=f"[remembered/{now:%Y-%m-%d} — {stamp}]\n{text}"[:4000])])
-        await session.push_index()
+        from .store import persist
+        await persist(session)
         print(f"Remembered ({stamp}): {text[:120]}")
 
     asyncio.run(run())
@@ -189,6 +200,7 @@ def cmd_hermes(args):
             "MOSS_PROJECT_ID": "${MOSS_PROJECT_ID}",
             "MOSS_PROJECT_KEY": "${MOSS_PROJECT_KEY}",
             "BRAIN_INDEX": os.environ.get("BRAIN_INDEX", "brain"),
+            "BRAIN_STORAGE": os.environ.get("BRAIN_STORAGE", "cloud"),
         },
     }
     if getattr(args, "install", False):
@@ -253,6 +265,11 @@ def main():
     p.add_argument("-i", "--index", metavar="NAME",
                    help="brain to use (default: 'brain') — keep separate brains "
                         "for work, personal, research...")
+    grp = p.add_mutually_exclusive_group()
+    grp.add_argument("--local", action="store_true",
+                     help="persist the index to ~/.moss-brain instead of the cloud")
+    grp.add_argument("--cloud", action="store_true",
+                     help="persist the index to your private Moss project")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pn = sub.add_parser("init", help="30-second setup — writes your keys to .env")
@@ -301,6 +318,10 @@ def main():
     args = p.parse_args()
     if args.index:
         os.environ["BRAIN_INDEX"] = args.index
+    if args.local:
+        os.environ["BRAIN_STORAGE"] = "local"
+    elif args.cloud:
+        os.environ["BRAIN_STORAGE"] = "cloud"
     args.fn(args)
 
 

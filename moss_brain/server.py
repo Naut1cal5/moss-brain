@@ -54,12 +54,15 @@ def _chunk(text: str, relpath: str) -> list[DocumentInfo]:
 async def _get_session():
     global _client, _session
     if _session is None:
+        from .store import restore
+
         _client = MossClient(
             os.environ["MOSS_PROJECT_ID"], os.environ["MOSS_PROJECT_KEY"]
         )
         _session = await _client.session(index_name=INDEX_NAME)
+        restore(_session)  # local snapshot first (BRAIN_STORAGE=local)
         if _doc_count(_session) > 0:
-            # Resumed a pushed cloud index — trust it, skip re-embedding.
+            # Resumed from local snapshot or pushed cloud index — trust it.
             # memory_reindex() force-syncs files edited while offline.
             for fp in VAULT.rglob("*.md"):
                 _indexed[str(fp.relative_to(VAULT))] = fp.stat().st_mtime
@@ -91,7 +94,8 @@ async def _sync() -> tuple[int, int]:
         files_synced += 1
     if chunks_added:
         # persist so the next process start resumes instead of re-embedding
-        await _session.push_index()
+        from .store import persist
+        await persist(_session)
     return files_synced, chunks_added
 
 
@@ -149,7 +153,8 @@ async def memory_remember(text: str) -> str:
     doc_id = hashlib.md5(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
     await session.add_docs([DocumentInfo(
         id=doc_id, text=f"[{rel} — {day} {hhmm}]\n{text.strip()}"[:4000])])
-    await session.push_index()
+    from .store import persist
+    await persist(session)
     _indexed[rel] = fp.stat().st_mtime
     return f"Remembered ({day} {hhmm}): {text.strip()[:120]}"
 

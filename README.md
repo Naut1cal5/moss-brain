@@ -94,6 +94,7 @@ markdown you own, browse in Obsidian, and grep like any other file.
 | `moss-brain serve --http [--port N]` | serve over streamable HTTP (ChatGPT connectors, remote clients) |
 | `moss-brain hermes --install` | wire memory into Hermes Agent automatically |
 | `moss-brain -i work <cmd>` | any command against a separate brain (see [Multiple brains](#multiple-brains)) |
+| `moss-brain --local <cmd>` / `--cloud <cmd>` | persist to disk vs your Moss project (see [Local or cloud](#where-your-brain-lives-local-or-cloud)) |
 
 ## What can it ingest?
 
@@ -303,9 +304,10 @@ Chunk IDs are `md5(source#index)`, so re-ingesting is idempotent — same
 content, same ID, no duplicates.
 
 **Embedding.** Moss embeds every chunk **locally** — nothing leaves your
-machine during indexing, and there is no per-document cost. The index
-persists to your private Moss project after ingest (`push_index`), so a
-process restart resumes in ~1.6s instead of re-embedding for minutes.
+machine during indexing, and there is no per-document cost. After ingest
+the index persists per your `BRAIN_STORAGE` choice — a local disk snapshot
+(~1s restart) or your private Moss project (~1.6s restart) — instead of
+re-embedding for minutes on every start.
 
 **Connections.** `connect` takes each note's first chunk as a probe, runs a
 local ~2ms nearest-neighbor query, and keeps neighbors above a similarity
@@ -325,6 +327,43 @@ filters.
 timestamp, and pushes the index — the memory survives restarts and shows up
 in Obsidian. Recency-aware search reads the date straight from the chunk
 prefix.
+
+## Where your brain lives: local or cloud
+
+Embedding and queries **always run locally** — the only question is where
+the index persists between restarts. `moss-brain init` asks once; override
+any time with `--local` / `--cloud` flags or `BRAIN_STORAGE` in `.env`.
+
+| | `local` | `cloud` |
+|---|---|---|
+| Index snapshot | `~/.moss-brain/<index>/` on your disk | your private Moss project |
+| Chunk text + vectors leave your machine | **never** | on each persist |
+| Restart time (559-file vault) | ~1 s | ~1.6 s |
+| Resume on a second device | no — copy the folder yourself | yes |
+| Back up | it's a folder — Time Machine, git, rsync | automatic |
+
+```bash
+moss-brain --local ingest ~/notes     # snapshot to disk, nothing uploaded
+moss-brain --cloud ingest ~/notes     # push to your Moss project
+```
+
+### ⚠️ Local-mode caveats (read before relying on it)
+
+- **It uses moss-core APIs not yet in the public Python wrapper**
+  (`save_to_disk` / `load_from_disk`). moss-brain probes for them and
+  **falls back to a cloud push with a printed warning** if a future `moss`
+  release renames them — your data is never lost, but that fallback push
+  does upload. Pin your `moss` version if this matters to you.
+- **Startup still makes one network round-trip** — `MossClient` validates
+  your keys, and the SDK reports usage telemetry in the background. Local
+  mode means your *content* stays home, not that the process is air-gapped.
+- **Snapshots are per-machine.** Two machines in local mode are two
+  independent brains; use cloud mode (or sync `~/.moss-brain/` yourself)
+  to share one.
+- **Corrupt or partial snapshot** (disk full, killed mid-save): the load
+  fails with a warning and moss-brain transparently falls back to cloud
+  resume or re-embedding. Worst case is a one-time indexing wait, never
+  data loss — your source files are always the truth.
 
 ## Multiple brains
 
@@ -347,15 +386,16 @@ e.g. per-agent in MCP config — give each agent its own brain).
 | Build 2,819-edge connection graph | 27 s | $0 |
 | Semantic query | 1.7–3.4 ms | $0 |
 | Save + index a new memory | < 2 s | $0 |
+| Restart (local snapshot) | ~1 s | $0 |
 | Restart (resume from cloud) | 1.6 s | $0 |
 
 ## FAQ
 
-**Does my data leave my machine?** Chunk embedding and queries run locally.
-The embedded index is pushed to your private Moss project for fast resume —
-that's vectors + chunk text under your own account, same trust model as any
-private cloud repo. Skip `push_index` if you want purely local (re-embeds
-on each cold start).
+**Does my data leave my machine?** Embedding and queries always run
+locally. In `local` mode the index snapshots to `~/.moss-brain/` and your
+content never uploads (see caveats above). In `cloud` mode the index is
+pushed to your private Moss project — vectors + chunk text under your own
+account, same trust model as a private repo.
 
 **What does it cost?** Nothing. Local embedding and queries are free and
 unlimited; the moss.dev free tier covers the index persistence.

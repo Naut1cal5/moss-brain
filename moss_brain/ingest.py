@@ -343,8 +343,10 @@ def collect(items: list) -> list[tuple[str, str]]:
     return [(s, t) for s, t in pairs if len(t.strip()) > 80]
 
 
-async def ingest(session, paths: list[Path]) -> tuple[int, int]:
+async def ingest(session, paths: list) -> tuple[int, int]:
     """Chunk + embed everything locally, then persist. Returns (files, chunks)."""
+    from .store import persist
+
     pairs = collect(paths)
     total_chunks = 0
     for source, text in pairs:
@@ -354,5 +356,5 @@ async def ingest(session, paths: list[Path]) -> tuple[int, int]:
             total_chunks += len(docs)
             print(f"  + {source} ({len(docs)} chunks)")
     if total_chunks:
-        await session.push_index()
+        print(f"  {await persist(session)}")
     return len(pairs), total_chunks

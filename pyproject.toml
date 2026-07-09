@@ -1,6 +1,6 @@
 [project]
 name = "moss-brain"
-version = "1.3.0"
+version = "1.4.0"
 description = "Turn your files into a connected second brain — no LLM, no cost. Sub-10ms semantic memory for Obsidian and any AI agent over MCP."
 readme = "README.md"
 license = { text = "MIT" }
