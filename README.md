@@ -1,4 +1,4 @@
-# 🧠 moss-brain
+# moss-brain
 
 **Turn everything you've ever written — or watched, or read — into a connected second brain. No LLM, no cost, no waiting.**
 
