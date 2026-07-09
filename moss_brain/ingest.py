@@ -100,6 +100,88 @@ def _gemini_takeout(data: list) -> list[tuple[str, str]]:
     return out
 
 
+_ROLE_KEYS = ("role", "sender", "author", "from", "speaker")
+_TEXT_KEYS = ("content", "text", "message", "parts", "body", "value")
+_LIST_KEYS = ("messages", "chat_messages", "conversation", "history", "chats", "mapping")
+
+
+def _msg_role(m: dict) -> str:
+    for k in _ROLE_KEYS:
+        v = m.get(k)
+        if isinstance(v, dict):
+            v = v.get("role") or v.get("name")
+        if isinstance(v, str) and v:
+            return v.lower()
+    return ""
+
+
+def _msg_text(m: dict) -> str:
+    for k in _TEXT_KEYS:
+        v = m.get(k)
+        if isinstance(v, dict):
+            v = v.get("text") or v.get("parts") or v.get("content")
+        if isinstance(v, list):
+            v = "\n".join(
+                x.get("text", "") if isinstance(x, dict) else str(x) for x in v)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
+def _generic_chat_export(data, vendor: str) -> list[tuple[str, str]]:
+    """Universal AI chat-export parser. Walks any JSON structure looking for
+    lists of {role, content}-shaped messages — covers DeepSeek, Kimi, Grok,
+    Qwen, Z.ai/GLM, Mistral, and most future exports without a custom parser."""
+    convs: list[tuple[str, str, list]] = []
+
+    def as_messages(obj):
+        if not (isinstance(obj, list) and obj and all(isinstance(m, dict) for m in obj)):
+            return None
+        out = [(r, t) for m in obj
+               if (r := _msg_role(m)) and (t := _msg_text(m))]
+        return out if any(r in ("user", "human") for r, _ in out) else None
+
+    def created_of(obj: dict) -> str:
+        for k in ("created_at", "create_time", "inserted_at", "time", "date", "timestamp"):
+            v = obj.get(k)
+            if isinstance(v, (int, float)) and v > 1e9:
+                from datetime import datetime
+                return datetime.fromtimestamp(v if v < 1e12 else v / 1000).strftime("%Y-%m-%d")
+            if isinstance(v, str) and len(v) >= 10:
+                return v[:10]
+        return ""
+
+    def walk(obj, title=""):
+        if isinstance(obj, dict):
+            t = obj.get("title") or obj.get("name") or title
+            t = t if isinstance(t, str) else title
+            for k, v in obj.items():
+                if k in _LIST_KEYS:
+                    ms = as_messages(list(v.values()) if isinstance(v, dict) else v)
+                    if ms:
+                        convs.append((t, created_of(obj), ms))
+                        continue
+                walk(v, t)
+        elif isinstance(obj, list):
+            ms = as_messages(obj)
+            if ms:
+                convs.append((title, "", ms))
+            else:
+                for v in obj:
+                    walk(v, title)
+
+    walk(data)
+    out = []
+    for i, (name, created, msgs) in enumerate(convs):
+        name = name or f"conversation-{i}"
+        lines = [f"# {name}", f"({created})", ""] + [
+            f"{'Q' if r in ('user', 'human') else 'A'}: {t}" for r, t in msgs]
+        text = "\n".join(lines)
+        if len(text) > 150:
+            out.append((f"{vendor}/{created + '-' if created else ''}{_slug(name)}", text))
+    return out
+
+
 def _docx(fp: Path) -> str:
     """Extract text from .docx — stdlib only (it's a zip of XML)."""
     import zipfile
@@ -238,6 +320,14 @@ def collect(items: list) -> list[tuple[str, str]]:
                     pairs.extend(_claude_export(fp))      # Claude export
             elif fp.name == "MyActivity.json":
                 pairs.extend(_gemini_takeout(json.loads(fp.read_text(encoding="utf-8"))))
+            elif suffix == ".json":
+                # any other AI's chat export: DeepSeek, Kimi, Grok, Qwen, GLM...
+                found = _generic_chat_export(
+                    json.loads(fp.read_text(encoding="utf-8")), vendor=fp.stem)
+                if found:
+                    pairs.extend(found)
+                else:
+                    print(f"  skip {fp.name}: no chat messages recognized")
             elif suffix == ".pdf":
                 pairs.append((fp.stem, _read_pdf(fp)))
             elif suffix == ".docx":

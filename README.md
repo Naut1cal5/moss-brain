@@ -62,9 +62,9 @@ All three have the same flaw: an LLM sits in the write path.
 | Works outside Obsidian | no | no | yes | **yes — CLI, MCP, any folder** |
 | Agent memory over MCP | no | no | partial | **yes — 6 tools, ~2ms** |
 | Agent can *write* memories back | no | no | varies | **yes — `memory_remember`** |
-| Ingests full Claude + ChatGPT + Gemini history | no | no | varies | **yes — auto-detected** |
+| Ingests history from Claude, ChatGPT, Gemini, DeepSeek, Kimi, Grok, Qwen, GLM… | no | no | varies | **yes — universal parser** |
 | Ingests YouTube transcripts + articles from a link | no | no | no | **yes** |
-| One brain shared across Claude, ChatGPT, Gemini, Cursor | no | no | no | **yes — stdio + HTTP MCP** |
+| One brain across Claude Code, Codex, Gemini CLI, OpenCode, Antigravity, ChatGPT… | no | no | no | **yes — stdio + HTTP MCP** |
 
 The insight: an embedding model already placed every idea in a semantic
 space when it indexed them. Asking an LLM to *re-discover* the relationships
@@ -104,16 +104,34 @@ markdown you own, browse in Obsidian, and grep like any other file.
 | **Your entire Claude history** | claude.ai → Settings → export → point at `conversations.json` |
 | **Your entire ChatGPT history** | chatgpt.com → Settings → Data controls → Export → same command, format auto-detected |
 | **Your Gemini history** | [Google Takeout](https://takeout.google.com) → My Activity → Gemini Apps (JSON) → point at `MyActivity.json` |
+| **Every other AI** — DeepSeek, Kimi, Grok, Qwen, Z.ai/GLM, Mistral, Meta AI… | universal chat-export parser — point at any exported `.json` |
 | **YouTube videos** | paste the link — the full transcript becomes part of your brain |
 | **Web articles** | paste any URL — readable text extracted, no extra dependencies |
 
-Every AI you've ever talked to becomes one searchable memory:
+### Getting your history out of each AI
+
+| AI | How to export |
+|---|---|
+| Claude | claude.ai → Settings → Privacy → Export data |
+| ChatGPT | chatgpt.com → Settings → Data controls → Export data |
+| Gemini | [Google Takeout](https://takeout.google.com) → My Activity → Gemini Apps |
+| Grok | grok.com → Settings → Data → Export data |
+| DeepSeek / Kimi / Qwen / Z.ai (GLM) / Mistral Le Chat / Meta AI | no official bulk export yet — use a chat-export browser extension ([LLM Chat Exporter](https://addons.mozilla.org/en-US/firefox/addon/llm-chat-exporter/), [YourAIScroll](https://www.youraiscroll.com/)) and save as JSON or Markdown |
+
+Then one command, regardless of source:
 
 ```bash
-moss-brain ingest ~/exports/claude/ ~/exports/chatgpt/ ~/exports/takeout/
-# Claude, ChatGPT, and Gemini conversations, auto-detected by schema,
-# sanitized, and merged into the same semantic space as your notes
+moss-brain ingest ~/exports/
 ```
+
+moss-brain doesn't hardcode each vendor's schema. Claude, ChatGPT, and
+Gemini exports are recognized natively; **everything else goes through a
+universal parser** that walks any JSON for role/content message structures
+(`role`/`sender`/`author` × `content`/`text`/`parts`, nested or flat,
+Unix or ISO timestamps). Tested against DeepSeek, Kimi, and Grok-style
+exports — and it'll almost certainly swallow whatever format the next
+frontier lab invents. Markdown exports need no parser at all: they're
+already the native format.
 
 ```bash
 moss-brain ingest "https://www.youtube.com/watch?v=VIDEO_ID"
@@ -219,9 +237,46 @@ memory follows you across Claude, ChatGPT, Gemini, Cursor, and your agents.
 }
 ```
 
-**Gemini CLI** — same block in `~/.gemini/settings.json` under
-`mcpServers`. Gemini discovers the tools automatically; ask it anything
-about your own notes.
+**Gemini CLI / Qwen Code** — same block in `~/.gemini/settings.json`
+(or `~/.qwen/settings.json` — Qwen Code is a Gemini CLI fork) under
+`mcpServers`. Tools are discovered automatically.
+
+**Codex CLI (OpenAI)** — TOML instead of JSON, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.moss-brain]
+command = "moss-brain"
+args = ["serve"]
+env = { MOSS_PROJECT_ID = "...", MOSS_PROJECT_KEY = "...", BRAIN_VAULT = "/path/to/notes" }
+```
+
+**OpenCode** — in `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "moss-brain": {
+      "type": "local",
+      "command": ["moss-brain", "serve"],
+      "environment": { "MOSS_PROJECT_ID": "...", "MOSS_PROJECT_KEY": "...", "BRAIN_VAULT": "/path/to/notes" }
+    }
+  }
+}
+```
+
+**Antigravity / Windsurf / VS Code / JetBrains** — all take the standard
+`mcpServers` JSON block above in their MCP settings panel (Antigravity:
+Settings → MCP Servers → Add; VS Code: `mcp.json`).
+
+**Kimi CLI (Moonshot)** — supports MCP via its config; use the same
+command/args pair. For Kimi K2 running *inside* Claude Code or OpenCode
+(the common setup), the brain is already there — MCP servers belong to the
+client, not the model.
+
+**Z.ai GLM / DeepSeek / any Anthropic-compatible model** — same story:
+GLM coding plans and DeepSeek endpoints plug into Claude Code, OpenCode, or
+Cline as the *model*, and the client mounts moss-brain. Swap models freely;
+the memory stays.
 
 **ChatGPT** — ChatGPT connects to *remote* MCP servers
 (Settings → Connectors → Advanced → Developer mode). Run the brain over
@@ -237,7 +292,8 @@ and write to the same brain as everything else.
 
 **Anything else** — `serve` is stdio MCP and `serve --http` is streamable
 HTTP; between the two, any MCP-capable client (open-source agents,
-LangChain, custom apps) can mount your brain.
+LangChain, custom apps) can mount your brain. One brain, every AI you use,
+for code and for life.
 
 ## How it works (technical)
 
