@@ -50,15 +50,16 @@ $ moss-brain ask "what did that lecture say about attention mechanisms"
 
 ## Why this is different
 
-Everyone building a "second brain" today picks one of three architectures.
-All three have the same flaw: an LLM sits in the write path.
+Most second-brain systems today use one of three architectures, each with
+real strengths. moss-brain explores a fourth trade-off: keep the LLM out of
+the write path entirely.
 
 |  | LLM-maintained wiki ([Karpathy's design](https://x.com/karpathy/status/2039805659525644595)) | Obsidian AI plugins (Smart Connections et al.) | LLM knowledge graphs (Cognee, Graphiti) | **moss-brain** |
 |---|---|---|---|---|
 | How connections form | LLM reads every note, writes backlinks | local embeddings, one note at a time | LLM extracts entities/relations | **embeddings *are* the connections** |
 | Cost to connect 559 notes | ~$5–15 per full pass, every pass | free | $10+ per ingest | **$0** |
 | Time to connect 559 notes | tens of minutes | n/a (no batch mode) | minutes–hours | **27 seconds** |
-| Writes real `[[wikilinks]]` into your vault | yes (that's the cost) | no — sidebar only | no | **yes — `--write-links`** |
+| Writes real `[[wikilinks]]` into your vault | yes | sidebar view | no | **yes — `--write-links`** |
 | Works outside Obsidian | no | no | yes | **yes — CLI, MCP, any folder** |
 | Agent memory over MCP | no | no | partial | **yes — 6 tools, ~2ms** |
 | Agent can *write* memories back | no | no | varies | **yes — `memory_remember`** |
@@ -67,17 +68,17 @@ All three have the same flaw: an LLM sits in the write path.
 | One brain across Claude Code, Codex, Gemini CLI, OpenCode, Antigravity, ChatGPT… | no | no | no | **yes — stdio + HTTP MCP** |
 
 The insight: an embedding model already placed every idea in a semantic
-space when it indexed them. Asking an LLM to *re-discover* the relationships
-is paying twice for the same information. moss-brain just asks the index
-*"what's nearest to this note?"* — a local ~2ms query per note — and the
-nearest neighbors become weighted edges. Related ideas cluster, recurring
-themes become hubs, and the entire graph rebuilds in seconds every time you
-add material.
+space when it indexed them, so the relationships are sitting there for
+free. moss-brain just asks the index *"what's nearest to this note?"* — a
+local ~2ms query per note — and the nearest neighbors become weighted
+edges. Related ideas cluster, recurring themes become hubs, and the entire
+graph rebuilds in seconds every time you add material.
 
-And unlike agent-memory platforms ([Mem0](https://github.com/mem0ai/mem0),
-[Letta/MemGPT](https://github.com/letta-ai/letta)) that store memories in
-their own opaque database, moss-brain's memory **is your vault** — plain
-markdown you own, browse in Obsidian, and grep like any other file.
+moss-brain also takes a different storage approach than agent-memory
+platforms like [Mem0](https://github.com/mem0ai/mem0) and
+[Letta/MemGPT](https://github.com/letta-ai/letta) (both excellent at what
+they do): here, the memory **is your vault** — plain markdown you own,
+browse in Obsidian, and grep like any other file.
 
 ## Command reference
 
