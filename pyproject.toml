@@ -1,0 +1,21 @@
+[project]
+name = "moss-brain"
+version = "1.0.0"
+description = "Turn your files into a connected second brain — no LLM, no cost. Sub-10ms semantic memory for Obsidian and any AI agent over MCP."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.0.0",
+    "moss>=1.7.0",
+    "pypdf>=4.0.0",
+    "pyyaml>=6.0",
+    "youtube-transcript-api>=1.0.0",
+]
+
+[project.scripts]
+moss-brain = "moss_brain.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

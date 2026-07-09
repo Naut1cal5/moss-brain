@@ -1,0 +1,209 @@
+"""Mass ingestion: turn folders of personal files — and links — into a
+searchable brain.
+
+Supported: .md, .txt, .pdf, Claude export (conversations.json), any other
+text file, YouTube links (full transcript), and web article URLs.
+Everything is chunked and embedded locally by Moss — no LLM, no
+per-document cost.
+"""
+
+import hashlib
+import json
+import re
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+
+from moss import DocumentInfo
+
+# Role-tag patterns that some LLM providers block as prompt injection.
+# Neutralized at ingest so downstream agents can read chunks safely.
+_SANITIZE = [
+    (re.compile(r"<\|im_(?:start|end)\|>", re.I), " "),
+    (re.compile(r"<\|(?:user|assistant|system)\|>", re.I), " "),
+    (re.compile(r"\[/?INST\]|<<SYS>>|<</SYS>>", re.I), " "),
+    (re.compile(r"<tool\s+name=\"[^\"]*\">|</tool>|</?chat>", re.I), " "),
+    (re.compile(r"(?im)^\s*human\s*:"), "Q:"),
+    (re.compile(r"(?im)^\s*assistant\s*:"), "A:"),
+    (re.compile(r"(?i)\bhuman\s*:"), "q —"),
+    (re.compile(r"(?i)\bassistant\s*:"), "a —"),
+]
+
+
+def sanitize(text: str) -> str:
+    for pat, repl in _SANITIZE:
+        text = pat.sub(repl, text)
+    return text
+
+
+def chunk_markdown(text: str, source: str) -> list[DocumentInfo]:
+    """Split text into heading-bounded chunks tagged with their source."""
+    sections: list[tuple[str, list[str]]] = [("", [])]
+    for line in text.splitlines():
+        if line.startswith("#"):
+            sections.append((line.lstrip("# ").strip(), []))
+        else:
+            sections[-1][1].append(line)
+    docs = []
+    for i, (heading, lines) in enumerate(sections):
+        body = "\n".join(lines).strip()
+        if not body:
+            continue
+        prefix = f"[{source}" + (f" — {heading}]" if heading else "]")
+        doc_id = hashlib.md5(f"{source}#{i}".encode()).hexdigest()[:16]
+        docs.append(DocumentInfo(id=doc_id, text=sanitize(f"{prefix}\n{heading}\n{body}")[:4000]))
+    return docs
+
+
+def _read_pdf(fp: Path) -> str:
+    from pypdf import PdfReader  # lazy: only needed for PDFs
+
+    return "\n".join(page.extract_text() or "" for page in PdfReader(fp).pages)
+
+
+def _claude_export(fp: Path) -> list[tuple[str, str]]:
+    """conversations.json from a Claude data export -> (source, text) pairs."""
+    data = json.loads(fp.read_text(encoding="utf-8"))
+    out = []
+    for i, conv in enumerate(data):
+        name = conv.get("name") or f"conversation-{i}"
+        created = (conv.get("created_at") or "")[:10]
+        lines = [f"# {name}", f"({created})", ""]
+        for msg in conv.get("chat_messages", []):
+            content = msg.get("content") or msg.get("text", "")
+            if isinstance(content, list):
+                content = "\n".join(
+                    b.get("text", "") for b in content
+                    if isinstance(b, dict) and b.get("type") == "text"
+                )
+            content = str(content).strip()
+            if content:
+                role = "Q" if msg.get("sender") == "human" else "A"
+                lines.append(f"{role}: {content}")
+        text = "\n".join(lines)
+        if len(text) > 150:
+            slug = re.sub(r"[^\w-]+", "-", name.lower())[:50].strip("-") or "untitled"
+            out.append((f"claude/{created}-{slug}", text))
+    return out
+
+
+_YT_RE = re.compile(r"(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/)|youtu\.be/)([\w-]{11})")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^\w-]+", "-", text.lower())[:60].strip("-") or "untitled"
+
+
+def _http_get(url: str) -> bytes:
+    import ssl
+    try:
+        import certifi  # bundled with youtube-transcript-api's requests dep
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (moss-brain)"})
+    return urllib.request.urlopen(req, timeout=30, context=ctx).read()
+
+
+def _youtube(video_id: str) -> tuple[str, str]:
+    """Full transcript of a YouTube video, titled via oembed."""
+    from youtube_transcript_api import YouTubeTranscriptApi  # lazy
+
+    try:  # 1.x API
+        snippets = YouTubeTranscriptApi().fetch(video_id)
+        text = " ".join(s.text for s in snippets)
+    except AttributeError:  # pre-1.0 API
+        text = " ".join(s["text"] for s in YouTubeTranscriptApi.get_transcript(video_id))
+    try:
+        meta = json.loads(_http_get(
+            f"https://www.youtube.com/oembed?url=https://youtu.be/{video_id}&format=json"))
+        title = meta.get("title", video_id)
+    except Exception:
+        title = video_id
+    return f"youtube/{_slug(title)}", f"# {title}\n(youtube video transcript)\n\n{text}"
+
+
+class _TextExtractor(HTMLParser):
+    _SKIP = {"script", "style", "nav", "footer", "header", "aside", "form", "svg"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP:
+            self._skip += 1
+        self._in_title = tag == "title"
+
+    def handle_endtag(self, tag):
+        if tag in self._SKIP:
+            self._skip = max(0, self._skip - 1)
+        self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self._skip and data.strip():
+            self.parts.append(data.strip())
+
+
+def _webpage(url: str) -> tuple[str, str]:
+    """Readable text of any web page — stdlib only."""
+    parser = _TextExtractor()
+    parser.feed(_http_get(url).decode("utf-8", "ignore"))
+    title = parser.title.strip() or url
+    return f"web/{_slug(title)}", f"# {title}\n({url})\n\n" + "\n".join(parser.parts)
+
+
+def _fetch_url(url: str) -> tuple[str, str]:
+    m = _YT_RE.search(url)
+    return _youtube(m.group(1)) if m else _webpage(url)
+
+
+def collect(items: list) -> list[tuple[str, str]]:
+    """Expand files/folders/URLs into (source_name, text) pairs."""
+    pairs = []
+    files: list[Path] = []
+    for p in items:
+        s = str(p)
+        if s.startswith(("http://", "https://")):
+            try:
+                pairs.append(_fetch_url(s))
+                print(f"  + fetched {s}")
+            except Exception as exc:
+                print(f"  skip {s}: {exc}")
+            continue
+        p = Path(s).expanduser()
+        files.extend(sorted(p.rglob("*")) if p.is_dir() else [p])
+    for fp in files:
+        if not fp.is_file() or fp.name.startswith("."):
+            continue
+        suffix = fp.suffix.lower()
+        try:
+            if fp.name == "conversations.json":
+                pairs.extend(_claude_export(fp))
+            elif suffix == ".pdf":
+                pairs.append((fp.stem, _read_pdf(fp)))
+            elif suffix in (".md", ".txt", ".rst", ".org", ".csv", ".log", ""):
+                pairs.append((fp.stem, fp.read_text(encoding="utf-8", errors="ignore")))
+        except Exception as exc:  # skip unreadable files, keep going
+            print(f"  skip {fp.name}: {exc}")
+    return [(s, t) for s, t in pairs if len(t.strip()) > 80]
+
+
+async def ingest(session, paths: list[Path]) -> tuple[int, int]:
+    """Chunk + embed everything locally, then persist. Returns (files, chunks)."""
+    pairs = collect(paths)
+    total_chunks = 0
+    for source, text in pairs:
+        docs = chunk_markdown(text, source)
+        if docs:
+            await session.add_docs(docs)
+            total_chunks += len(docs)
+            print(f"  + {source} ({len(docs)} chunks)")
+    if total_chunks:
+        await session.push_index()
+    return len(pairs), total_chunks
