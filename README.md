@@ -6,7 +6,8 @@ Dump in your notes, PDFs, your entire Claude conversation history, YouTube
 links, article URLs. moss-brain embeds all of it locally with
 [Moss](https://moss.dev), discovers the connections between your ideas in
 seconds, writes them into your Obsidian vault as real `[[wikilinks]]`, and
-serves the whole thing to any AI agent over MCP at ~2ms per recall.
+serves the whole thing to any AI agent over MCP at ~2ms per recall — with
+memory your agent can **write to**, not just read.
 
 This is a real vault — 559 notes, 2,819 connections, built in 27 seconds
 with **zero LLM calls**, rendered natively by Obsidian:
@@ -18,11 +19,12 @@ captures · amber/red = active context. Every edge was discovered from
 embedding similarity — no model ever "read" the notes.*
 
 ```
-your files ──▶ ingest ──▶ searchable brain (local, ~2ms recall)
-                 │
-                 ├──▶ connect ──▶ knowledge graph + [[wikilinks]] in Obsidian
-                 ├──▶ watch ────▶ auto-index as you write
-                 └──▶ serve ────▶ memory tools for Claude / Hermes / Cursor
+your files & links ──▶ ingest ──▶ searchable brain (local, ~2ms recall)
+                         │
+                         ├──▶ connect ──▶ knowledge graph + [[wikilinks]] in Obsidian
+                         ├──▶ watch ────▶ auto-index as you write
+                         ├──▶ remember ─▶ timestamped episodic memory
+                         └──▶ serve ────▶ 6 memory tools for Claude / Hermes / Cursor
 ```
 
 ## Quick start
@@ -39,9 +41,10 @@ That's it. Open Obsidian's graph view and watch your notes organize
 themselves. Then ask it anything:
 
 ```bash
-$ moss-brain ask "what quant firms am I targeting"
-(4.7 ms)
-[0.800] [wiki/quant-role-types.md — Key Points] ...
+$ moss-brain ask "what did that lecture say about attention mechanisms"
+(2.9 ms)
+[0.812] [youtube/stanford-cs25-transformers — Attention] ...
+[0.798] [notes/deep-learning.md — Self-Attention] ...
 ```
 
 ## Why this is different
@@ -56,7 +59,8 @@ All three have the same flaw: an LLM sits in the write path.
 | Time to connect 559 notes | tens of minutes | n/a (no batch mode) | minutes–hours | **27 seconds** |
 | Writes real `[[wikilinks]]` into your vault | yes (that's the cost) | no — sidebar only | no | **yes — `--write-links`** |
 | Works outside Obsidian | no | no | yes | **yes — CLI, MCP, any folder** |
-| Agent memory over MCP | no | no | partial | **yes — 4 tools, ~2ms** |
+| Agent memory over MCP | no | no | partial | **yes — 6 tools, ~2ms** |
+| Agent can *write* memories back | no | no | varies | **yes — `memory_remember`** |
 | Ingests PDFs + full Claude export | no | no | varies | **yes** |
 | Ingests YouTube transcripts + articles from a link | no | no | no | **yes** |
 
@@ -68,18 +72,48 @@ nearest neighbors become weighted edges. Related ideas cluster, recurring
 themes become hubs, and the entire graph rebuilds in seconds every time you
 add material.
 
-## Commands
+And unlike agent-memory platforms ([Mem0](https://github.com/mem0ai/mem0),
+[Letta/MemGPT](https://github.com/letta-ai/letta)) that store memories in
+their own opaque database, moss-brain's memory **is your vault** — plain
+markdown you own, browse in Obsidian, and grep like any other file.
+
+## Command reference
 
 | Command | What it does |
 |---|---|
 | `moss-brain init` | 30-second setup — writes your free moss.dev keys to `.env` |
 | `moss-brain ingest <paths/links...>` | mass-index markdown, txt, PDFs, Claude exports, YouTube links, article URLs |
-| `moss-brain ask "<question>"` | instant semantic recall in your terminal |
+| `moss-brain ask "<question>" [-k N]` | instant semantic recall in your terminal |
+| `moss-brain remember "<text>"` | save a timestamped memory, searchable immediately |
 | `moss-brain watch <paths...>` | auto-index files the moment you edit them |
-| `moss-brain connect` | build the connection graph, open interactive viz |
+| `moss-brain connect [--neighbors N]` | build the connection graph, open interactive viz |
 | `moss-brain connect --write-links VAULT` | also write `[[wikilinks]]` into your Obsidian notes |
 | `moss-brain serve` | run the MCP memory server |
 | `moss-brain hermes --install` | wire memory into Hermes Agent automatically |
+| `moss-brain -i work <cmd>` | any command against a separate brain (see [Multiple brains](#multiple-brains)) |
+
+## What can it ingest?
+
+| Input | How |
+|---|---|
+| Markdown / plain text / anything texty | point at the folder |
+| PDFs | automatic text extraction |
+| **Your entire Claude history** | export from claude.ai settings → point at `conversations.json` |
+| **YouTube videos** | paste the link — the full transcript becomes part of your brain |
+| **Web articles** | paste any URL — readable text extracted, no extra dependencies |
+
+```bash
+moss-brain ingest "https://www.youtube.com/watch?v=VIDEO_ID"
+#   + fetched — full transcript, titled via oembed, chunked, connected
+
+moss-brain ingest "https://en.wikipedia.org/wiki/Zettelkasten"
+#   + fetched — article text extracted and indexed
+```
+
+Everything you feed it joins the same semantic space: a lecture you watched
+links itself to the notes you wrote about it. Chat exports are sanitized at
+ingest (role-tag patterns like `Human:` are neutralized) so agent frameworks
+can safely read the chunks later.
 
 ## Your Obsidian vault, self-organizing
 
@@ -91,35 +125,64 @@ Re-run any time; blocks are replaced, never duplicated.
 Pair it with `watch` and the brain maintains itself:
 
 ```bash
-moss-brain watch ~/Documents/notes        # terminal 1 — indexes as you write
-moss-brain connect --write-links ~/Documents/notes   # re-link whenever you want
+moss-brain watch ~/Documents/notes                    # indexes as you write
+moss-brain connect --write-links ~/Documents/notes    # re-link whenever
 ```
 
-## Give your AI agent a memory
+## Give your AI agent a real memory
 
-`moss-brain serve` is an MCP server exposing four tools:
+`moss-brain serve` is an MCP server exposing six tools — read **and** write:
 
 | Tool | What it does |
 |---|---|
-| `memory_search(query, k)` | semantic search over everything you've written, ~2ms |
+| `memory_search(query, k, recent)` | semantic search over everything, ~2ms; `recent=True` re-ranks so this week beats last year |
 | `memory_related(note, k)` | traverse the connection graph around any note |
+| `memory_remember(text)` | **write a timestamped memory** — saved to the vault as markdown, indexed instantly |
 | `memory_reindex()` | pick up new/edited files |
 | `memory_stats()` | index status |
 
-**Hermes Agent** — one command:
+`memory_remember` is what turns a search index into a brain. When your agent
+learns something mid-conversation — a decision you made, a preference, a
+deadline — it saves the memory and every future conversation can recall it.
+Memories land in `remembered/YYYY-MM-DD.md` inside your vault: plain
+markdown you can read, edit, and see in your Obsidian graph like any other
+note.
+
+`recent=True` solves the classic RAG failure where a question about *now*
+surfaces something from eight months ago: dated chunks get an exponential
+recency boost (`score × (0.45 + 0.55·e^(−age/45d))`), undated evergreen
+notes are unaffected.
+
+### Hermes Agent — one command
 
 ```bash
 moss-brain hermes --install
 ```
 
 It backs up and edits `~/.hermes/config.yaml`, prompts for keys if missing,
-and enables the MCP toolset. Restart your gateway and your Discord/Telegram
-bot recalls anything you've ever written, mid-conversation. This turns
-Hermes from a stateless assistant into an agent with your entire history —
-the difference between "search the web for that" and "you told me about this
-three weeks ago."
+and enables the MCP toolset. Restart your gateway — done. Your Discord/
+Telegram bot now:
 
-**Claude Desktop / Claude Code / Cursor** — standard MCP config:
+- **recalls** anything you've ever written, mid-conversation (`memory_search`)
+- **remembers** new facts you tell it, across sessions (`memory_remember`)
+- **explores** — "what else do I have on this?" (`memory_related`)
+
+To make memory automatic rather than on-request, add one rule to your
+`~/.hermes/SOUL.md`:
+
+```markdown
+## Memory Rules (highest priority)
+- Before answering anything about the user, call memory_search first.
+- When the user states a fact, decision, or preference worth keeping,
+  call memory_remember with a one-line summary.
+- For "current status" questions, use memory_search with recent=true.
+```
+
+That's the difference between a stateless assistant and an agent with your
+entire history: *"you told me about this three weeks ago"* instead of
+*"could you remind me what that is?"*
+
+### Claude Desktop / Claude Code / Cursor
 
 ```json
 {
@@ -137,37 +200,49 @@ three weeks ago."
 }
 ```
 
-## What can it ingest?
+## How it works (technical)
 
-| Input | How |
-|---|---|
-| Markdown / plain text / anything texty | point at the folder |
-| PDFs | automatic text extraction |
-| **Your entire Claude history** | export from claude.ai settings → point at `conversations.json` |
-| **YouTube videos** | paste the link — the full transcript becomes part of your brain |
-| **Web articles** | paste any URL — readable text extracted, no dependencies |
+**Chunking.** Files are split on markdown headings into heading-bounded
+chunks, each prefixed with `[source — heading]` and capped at 4,000 chars.
+Chunk IDs are `md5(source#index)`, so re-ingesting is idempotent — same
+content, same ID, no duplicates.
+
+**Embedding.** Moss embeds every chunk **locally** — nothing leaves your
+machine during indexing, and there is no per-document cost. The index
+persists to your private Moss project after ingest (`push_index`), so a
+process restart resumes in ~1.6s instead of re-embedding for minutes.
+
+**Connections.** `connect` takes each note's first chunk as a probe, runs a
+local ~2ms nearest-neighbor query, and keeps neighbors above a similarity
+floor (default 0.35) as weighted edges. 559 notes → 2,819 edges in 27s,
+zero API calls to any LLM.
+
+**Recall.** Queries embed locally and search locally: 1.7–3.4ms measured.
+Works offline once the index is loaded.
+
+**Sanitization.** Role-tag patterns (`Human:`, `<|im_start|>`,
+`[INST]`, …) are neutralized at ingest so chunks can be safely injected
+into any agent framework's context without tripping prompt-injection
+filters.
+
+**Episodic memory.** `memory_remember` appends to
+`remembered/YYYY-MM-DD.md` in your vault, indexes the entry with its
+timestamp, and pushes the index — the memory survives restarts and shows up
+in Obsidian. Recency-aware search reads the date straight from the chunk
+prefix.
+
+## Multiple brains
+
+Keep separate brains for separate lives — one flag:
 
 ```bash
-moss-brain ingest "https://www.youtube.com/watch?v=VIDEO_ID"
-#   + fetched — full transcript, titled, chunked, connected to related notes
-
-moss-brain ingest "https://en.wikipedia.org/wiki/Zettelkasten"
-#   + fetched — article text extracted and indexed
+moss-brain -i work ingest ~/work/notes
+moss-brain -i work ask "what did the design review decide"
+moss-brain -i research ingest "https://arxiv.org/abs/..."
 ```
 
-Everything you feed it joins the same semantic space: a lecture you watched
-links itself to the notes you wrote about it. Chat exports are sanitized at
-ingest (role-tag patterns like `Human:` are neutralized) so agent frameworks
-can safely read the chunks later.
-
-## Cost & persistence
-
-- **Embedding runs locally** — indexing a lifetime of notes costs nothing.
-- **Queries run locally** — unlimited, ~2ms, works offline once loaded.
-- The index is pushed to your private Moss project after ingest, so process
-  restarts resume in ~1.5s instead of re-embedding (262s → 1.6s on a
-  559-file vault).
-- The free tier at [moss.dev](https://moss.dev) covers all of this.
+Each `-i NAME` is an isolated Moss index (`BRAIN_INDEX` env var works too,
+e.g. per-agent in MCP config — give each agent its own brain).
 
 ## Real numbers (559-file vault, M-series MacBook)
 
@@ -176,7 +251,29 @@ can safely read the chunks later.
 | Ingest 559 files → 3,821 chunks | ~4 min (one-time) | $0 |
 | Build 2,819-edge connection graph | 27 s | $0 |
 | Semantic query | 1.7–3.4 ms | $0 |
+| Save + index a new memory | < 2 s | $0 |
 | Restart (resume from cloud) | 1.6 s | $0 |
+
+## FAQ
+
+**Does my data leave my machine?** Chunk embedding and queries run locally.
+The embedded index is pushed to your private Moss project for fast resume —
+that's vectors + chunk text under your own account, same trust model as any
+private cloud repo. Skip `push_index` if you want purely local (re-embeds
+on each cold start).
+
+**What does it cost?** Nothing. Local embedding and queries are free and
+unlimited; the moss.dev free tier covers the index persistence.
+
+**Do I need Obsidian?** No — any folder of markdown works. Obsidian is just
+the nicest way to *see* the brain (`--write-links` + graph view).
+
+**Can multiple agents share one brain?** Yes — point them at the same
+`BRAIN_INDEX`. Or isolate them with one index each.
+
+**Something failed mid-ingest?** Unreadable files are skipped with a
+warning, everything else continues. Re-run safely — chunk IDs are
+deterministic, so nothing duplicates.
 
 ## License
 

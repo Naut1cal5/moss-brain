@@ -1,8 +1,9 @@
 """moss-brain CLI.
 
   moss-brain init                           30-second setup (free keys from moss.dev)
-  moss-brain ingest <files-or-folders...>   index your files into the brain
+  moss-brain ingest <files/folders/links>   index files, YouTube links, article URLs
   moss-brain ask "<question>"               instant recall from the terminal
+  moss-brain remember "<text>"              save a quick timestamped memory
   moss-brain watch <folders...>             auto-index files as you edit them
   moss-brain connect                        build the connection graph (no LLM)
   moss-brain serve                          run the MCP server (Claude, Hermes, Cursor...)
@@ -66,6 +67,26 @@ def cmd_init(_args):
           "  moss-brain ingest ~/Documents/notes    # index anything\n"
           "  moss-brain connect                     # see your brain\n"
           "  moss-brain hermes --install            # give your agent memory")
+
+
+def cmd_remember(args):
+    import hashlib
+    from datetime import datetime
+
+    from moss import DocumentInfo
+
+    async def run():
+        session = await _session()
+        text = " ".join(args.text).strip()
+        now = datetime.now()
+        stamp = now.strftime("%Y-%m-%d %H:%M")
+        doc_id = hashlib.md5(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
+        await session.add_docs([DocumentInfo(
+            id=doc_id, text=f"[remembered/{now:%Y-%m-%d} — {stamp}]\n{text}"[:4000])])
+        await session.push_index()
+        print(f"Remembered ({stamp}): {text[:120]}")
+
+    asyncio.run(run())
 
 
 def cmd_ask(args):
@@ -229,6 +250,9 @@ def main():
     _load_env()
     p = argparse.ArgumentParser(prog="moss-brain", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("-i", "--index", metavar="NAME",
+                   help="brain to use (default: 'brain') — keep separate brains "
+                        "for work, personal, research...")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pn = sub.add_parser("init", help="30-second setup — writes your keys to .env")
@@ -238,6 +262,10 @@ def main():
     pa.add_argument("question", nargs="+", help="what to recall")
     pa.add_argument("-k", type=int, default=5, help="number of results")
     pa.set_defaults(fn=cmd_ask)
+
+    pr = sub.add_parser("remember", help="save a quick timestamped memory")
+    pr.add_argument("text", nargs="+", help="what to remember")
+    pr.set_defaults(fn=cmd_remember)
 
     pw = sub.add_parser("watch", help="auto-index files as they change")
     pw.add_argument("paths", nargs="+", help="files or folders to watch")
@@ -267,6 +295,8 @@ def main():
     ph.set_defaults(fn=cmd_hermes)
 
     args = p.parse_args()
+    if args.index:
+        os.environ["BRAIN_INDEX"] = args.index
     args.fn(args)
 
 

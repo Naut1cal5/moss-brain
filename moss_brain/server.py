@@ -12,8 +12,11 @@ Env vars:
 """
 
 import hashlib
+import math
 import os
+import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -92,20 +95,63 @@ async def _sync() -> tuple[int, int]:
     return files_synced, chunks_added
 
 
+_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def _recency_factor(text: str, half_life_days: float = 45.0) -> float:
+    """0.45–1.0 multiplier: dated chunks decay, undated chunks are neutral."""
+    m = _DATE_RE.search(text[:120])
+    if not m:
+        return 1.0
+    try:
+        age = (datetime.now() - datetime.strptime(m.group(1), "%Y-%m-%d")).days
+    except ValueError:
+        return 1.0
+    return 0.45 + 0.55 * math.exp(-max(age, 0) / half_life_days)
+
+
 @mcp.tool()
-async def memory_search(query: str, k: int = 5) -> str:
+async def memory_search(query: str, k: int = 5, recent: bool = False) -> str:
     """Semantically search the knowledge vault. Returns the k most relevant
-    note chunks with their source file paths and relevance scores."""
+    note chunks with their source file paths and relevance scores.
+    Set recent=True to re-rank so newer dated material beats months-old
+    matches of similar relevance (use for "what am I working on" queries)."""
     session = await _get_session()
     t0 = time.perf_counter()
-    results = await session.query(query, QueryOptions(top_k=k))
+    results = await session.query(query, QueryOptions(top_k=k * 3 if recent else k))
     ms = (time.perf_counter() - t0) * 1000
     if not results.docs:
         return "No matches in vault."
+    docs = list(results.docs)
+    if recent:
+        docs.sort(key=lambda d: d.score * _recency_factor(d.text), reverse=True)
+        docs = docs[:k]
     out = [f"({ms:.1f} ms)"]
-    for d in results.docs:
+    for d in docs:
         out.append(f"[score {d.score:.3f}] {d.text[:800]}")
     return "\n\n".join(out)
+
+
+@mcp.tool()
+async def memory_remember(text: str) -> str:
+    """Save a new memory — a fact, decision, preference, or event worth
+    recalling later. It is timestamped, written to the vault as markdown,
+    and indexed immediately so future memory_search calls find it."""
+    session = await _get_session()
+    now = datetime.now()
+    day, hhmm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+    fp = VAULT / "remembered" / f"{day}.md"
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    header = f"# Remembered — {day}\n" if not fp.exists() else ""
+    with fp.open("a", encoding="utf-8") as f:
+        f.write(f"{header}- {hhmm} — {text.strip()}\n")
+    rel = str(fp.relative_to(VAULT))
+    doc_id = hashlib.md5(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
+    await session.add_docs([DocumentInfo(
+        id=doc_id, text=f"[{rel} — {day} {hhmm}]\n{text.strip()}"[:4000])])
+    await session.push_index()
+    _indexed[rel] = fp.stat().st_mtime
+    return f"Remembered ({day} {hhmm}): {text.strip()[:120]}"
 
 
 @mcp.tool()
