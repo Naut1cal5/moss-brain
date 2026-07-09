@@ -199,8 +199,15 @@ async def memory_stats() -> str:
     )
 
 
-def main():
-    mcp.run()
+def main(http: bool = False, port: int = 8765):
+    if http:
+        # streamable-http: for ChatGPT connectors, Gemini remote MCP, or any
+        # client that can't spawn a local process. Endpoint: http://host:port/mcp
+        mcp.settings.host = "127.0.0.1"
+        mcp.settings.port = port
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

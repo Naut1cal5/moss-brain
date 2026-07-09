@@ -61,6 +61,53 @@ def _read_pdf(fp: Path) -> str:
     return "\n".join(page.extract_text() or "" for page in PdfReader(fp).pages)
 
 
+def _chatgpt_export(data: list) -> list[tuple[str, str]]:
+    """conversations.json from a ChatGPT data export -> (source, text) pairs.
+    ChatGPT stores each conversation as a node tree under 'mapping'."""
+    out = []
+    for i, conv in enumerate(data):
+        name = conv.get("title") or f"conversation-{i}"
+        created = ""
+        if conv.get("create_time"):
+            from datetime import datetime
+            created = datetime.fromtimestamp(conv["create_time"]).strftime("%Y-%m-%d")
+        msgs = []
+        for node in (conv.get("mapping") or {}).values():
+            m = (node or {}).get("message") or {}
+            role = ((m.get("author") or {}).get("role") or "")
+            parts = ((m.get("content") or {}).get("parts") or [])
+            text = "\n".join(p for p in parts if isinstance(p, str)).strip()
+            if text and role in ("user", "assistant"):
+                msgs.append((m.get("create_time") or 0,
+                             "Q" if role == "user" else "A", text))
+        msgs.sort()
+        lines = [f"# {name}", f"({created})", ""] + [f"{r}: {t}" for _, r, t in msgs]
+        text = "\n".join(lines)
+        if len(text) > 150:
+            out.append((f"chatgpt/{created}-{_slug(name)}", text))
+    return out
+
+
+def _gemini_takeout(data: list) -> list[tuple[str, str]]:
+    """MyActivity.json from Google Takeout ('My Activity' -> Gemini Apps)."""
+    out = []
+    for item in data:
+        prompt = (item.get("title") or "").removeprefix("Prompted ").strip()
+        when = (item.get("time") or "")[:10]
+        if len(prompt) > 30:
+            out.append((f"gemini/{when}-{_slug(prompt[:50])}",
+                        f"# Gemini prompt ({when})\n\nQ: {prompt}"))
+    return out
+
+
+def _docx(fp: Path) -> str:
+    """Extract text from .docx — stdlib only (it's a zip of XML)."""
+    import zipfile
+    xml = zipfile.ZipFile(fp).read("word/document.xml").decode("utf-8", "ignore")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    return re.sub(r"<[^>]+>", "", xml)
+
+
 def _claude_export(fp: Path) -> list[tuple[str, str]]:
     """conversations.json from a Claude data export -> (source, text) pairs."""
     data = json.loads(fp.read_text(encoding="utf-8"))
@@ -184,9 +231,21 @@ def collect(items: list) -> list[tuple[str, str]]:
         suffix = fp.suffix.lower()
         try:
             if fp.name == "conversations.json":
-                pairs.extend(_claude_export(fp))
+                data = json.loads(fp.read_text(encoding="utf-8"))
+                if data and isinstance(data, list) and "mapping" in data[0]:
+                    pairs.extend(_chatgpt_export(data))   # ChatGPT export
+                else:
+                    pairs.extend(_claude_export(fp))      # Claude export
+            elif fp.name == "MyActivity.json":
+                pairs.extend(_gemini_takeout(json.loads(fp.read_text(encoding="utf-8"))))
             elif suffix == ".pdf":
                 pairs.append((fp.stem, _read_pdf(fp)))
+            elif suffix == ".docx":
+                pairs.append((fp.stem, _docx(fp)))
+            elif suffix in (".html", ".htm"):
+                parser = _TextExtractor()
+                parser.feed(fp.read_text(encoding="utf-8", errors="ignore"))
+                pairs.append((fp.stem, "\n".join(parser.parts)))
             elif suffix in (".md", ".txt", ".rst", ".org", ".csv", ".log", ""):
                 pairs.append((fp.stem, fp.read_text(encoding="utf-8", errors="ignore")))
         except Exception as exc:  # skip unreadable files, keep going

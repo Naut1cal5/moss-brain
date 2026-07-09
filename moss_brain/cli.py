@@ -174,10 +174,10 @@ def cmd_connect(args):
     asyncio.run(run())
 
 
-def cmd_serve(_args):
+def cmd_serve(args):
     from .server import main as serve_main
 
-    serve_main()
+    serve_main(http=getattr(args, "http", False), port=getattr(args, "port", 8765))
 
 
 def cmd_hermes(args):
@@ -287,6 +287,10 @@ def main():
     pc.set_defaults(fn=cmd_connect)
 
     ps = sub.add_parser("serve", help="run the MCP server")
+    ps.add_argument("--http", action="store_true",
+                    help="serve over streamable HTTP (for ChatGPT connectors "
+                         "and remote clients) instead of stdio")
+    ps.add_argument("--port", type=int, default=8765, help="HTTP port")
     ps.set_defaults(fn=cmd_serve)
 
     ph = sub.add_parser("hermes", help="Hermes Agent setup (--install to wire it in automatically)")

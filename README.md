@@ -2,12 +2,13 @@
 
 **Turn everything you've ever written — or watched, or read — into a connected second brain. No LLM, no cost, no waiting.**
 
-Dump in your notes, PDFs, your entire Claude conversation history, YouTube
-links, article URLs. moss-brain embeds all of it locally with
-[Moss](https://moss.dev), discovers the connections between your ideas in
-seconds, writes them into your Obsidian vault as real `[[wikilinks]]`, and
-serves the whole thing to any AI agent over MCP at ~2ms per recall — with
-memory your agent can **write to**, not just read.
+Dump in your notes, PDFs, YouTube links, article URLs — and your entire
+conversation history from **Claude, ChatGPT, and Gemini**. moss-brain embeds
+all of it locally with [Moss](https://moss.dev), discovers the connections
+between your ideas in seconds, writes them into your Obsidian vault as real
+`[[wikilinks]]`, and serves one shared memory back to **all of those AIs**
+over MCP at ~2ms per recall — with memory they can **write to**, not just
+read.
 
 This is a real vault — 559 notes, 2,819 connections, built in 27 seconds
 with **zero LLM calls**, rendered natively by Obsidian:
@@ -61,8 +62,9 @@ All three have the same flaw: an LLM sits in the write path.
 | Works outside Obsidian | no | no | yes | **yes — CLI, MCP, any folder** |
 | Agent memory over MCP | no | no | partial | **yes — 6 tools, ~2ms** |
 | Agent can *write* memories back | no | no | varies | **yes — `memory_remember`** |
-| Ingests PDFs + full Claude export | no | no | varies | **yes** |
+| Ingests full Claude + ChatGPT + Gemini history | no | no | varies | **yes — auto-detected** |
 | Ingests YouTube transcripts + articles from a link | no | no | no | **yes** |
+| One brain shared across Claude, ChatGPT, Gemini, Cursor | no | no | no | **yes — stdio + HTTP MCP** |
 
 The insight: an embedding model already placed every idea in a semantic
 space when it indexed them. Asking an LLM to *re-discover* the relationships
@@ -88,7 +90,8 @@ markdown you own, browse in Obsidian, and grep like any other file.
 | `moss-brain watch <paths...>` | auto-index files the moment you edit them |
 | `moss-brain connect [--neighbors N]` | build the connection graph, open interactive viz |
 | `moss-brain connect --write-links VAULT` | also write `[[wikilinks]]` into your Obsidian notes |
-| `moss-brain serve` | run the MCP memory server |
+| `moss-brain serve` | run the MCP memory server (stdio — Claude, Cursor, Gemini CLI, Hermes) |
+| `moss-brain serve --http [--port N]` | serve over streamable HTTP (ChatGPT connectors, remote clients) |
 | `moss-brain hermes --install` | wire memory into Hermes Agent automatically |
 | `moss-brain -i work <cmd>` | any command against a separate brain (see [Multiple brains](#multiple-brains)) |
 
@@ -97,10 +100,20 @@ markdown you own, browse in Obsidian, and grep like any other file.
 | Input | How |
 |---|---|
 | Markdown / plain text / anything texty | point at the folder |
-| PDFs | automatic text extraction |
-| **Your entire Claude history** | export from claude.ai settings → point at `conversations.json` |
+| PDFs, Word docs (.docx), HTML files | automatic text extraction, stdlib only |
+| **Your entire Claude history** | claude.ai → Settings → export → point at `conversations.json` |
+| **Your entire ChatGPT history** | chatgpt.com → Settings → Data controls → Export → same command, format auto-detected |
+| **Your Gemini history** | [Google Takeout](https://takeout.google.com) → My Activity → Gemini Apps (JSON) → point at `MyActivity.json` |
 | **YouTube videos** | paste the link — the full transcript becomes part of your brain |
 | **Web articles** | paste any URL — readable text extracted, no extra dependencies |
+
+Every AI you've ever talked to becomes one searchable memory:
+
+```bash
+moss-brain ingest ~/exports/claude/ ~/exports/chatgpt/ ~/exports/takeout/
+# Claude, ChatGPT, and Gemini conversations, auto-detected by schema,
+# sanitized, and merged into the same semantic space as your notes
+```
 
 ```bash
 moss-brain ingest "https://www.youtube.com/watch?v=VIDEO_ID"
@@ -182,7 +195,13 @@ That's the difference between a stateless assistant and an agent with your
 entire history: *"you told me about this three weeks ago"* instead of
 *"could you remind me what that is?"*
 
-### Claude Desktop / Claude Code / Cursor
+### Connect to every AI you use
+
+The brain speaks MCP, which every major AI client now supports — so the same
+memory follows you across Claude, ChatGPT, Gemini, Cursor, and your agents.
+
+**Claude Desktop / Claude Code / Cursor** — add to the MCP config
+(`claude_desktop_config.json`, `.mcp.json`, or Cursor settings):
 
 ```json
 {
@@ -199,6 +218,26 @@ entire history: *"you told me about this three weeks ago"* instead of
   }
 }
 ```
+
+**Gemini CLI** — same block in `~/.gemini/settings.json` under
+`mcpServers`. Gemini discovers the tools automatically; ask it anything
+about your own notes.
+
+**ChatGPT** — ChatGPT connects to *remote* MCP servers
+(Settings → Connectors → Advanced → Developer mode). Run the brain over
+HTTP and expose it with any tunnel:
+
+```bash
+moss-brain serve --http --port 8765     # endpoint: http://127.0.0.1:8765/mcp
+ngrok http 8765                          # or cloudflared, tailscale funnel...
+```
+
+Paste the public `/mcp` URL as a new connector — ChatGPT can now search
+and write to the same brain as everything else.
+
+**Anything else** — `serve` is stdio MCP and `serve --http` is streamable
+HTTP; between the two, any MCP-capable client (open-source agents,
+LangChain, custom apps) can mount your brain.
 
 ## How it works (technical)
 
