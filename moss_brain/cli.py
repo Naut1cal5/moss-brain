@@ -90,7 +90,7 @@ def cmd_remember(args):
         text = " ".join(args.text).strip()
         now = datetime.now()
         stamp = now.strftime("%Y-%m-%d %H:%M")
-        doc_id = hashlib.md5(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
+        doc_id = hashlib.sha256(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
         await session.add_docs([DocumentInfo(
             id=doc_id, text=f"[remembered/{now:%Y-%m-%d} — {stamp}]\n{text}"[:4000])])
         from .store import persist

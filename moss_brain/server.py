@@ -57,7 +57,7 @@ def _chunk(text: str, relpath: str) -> list[DocumentInfo]:
         if not body:
             continue
         prefix = f"[{relpath}" + (f" — {heading}]" if heading else "]")
-        doc_id = hashlib.md5(f"{relpath}#{i}".encode()).hexdigest()[:16]
+        doc_id = hashlib.sha256(f"{relpath}#{i}".encode()).hexdigest()[:16]
         docs.append(DocumentInfo(id=doc_id, text=f"{prefix}\n{heading}\n{body}"[:4000]))
     return docs
 
@@ -161,7 +161,7 @@ async def memory_remember(text: str) -> str:
     with fp.open("a", encoding="utf-8") as f:
         f.write(f"{header}- {hhmm} — {text.strip()}\n")
     rel = str(fp.relative_to(VAULT))
-    doc_id = hashlib.md5(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
+    doc_id = hashlib.sha256(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
     await session.add_docs([DocumentInfo(
         id=doc_id, text=f"[{rel} — {day} {hhmm}]\n{text.strip()}"[:4000])])
     from .store import persist
