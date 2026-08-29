@@ -25,7 +25,7 @@ def _load_env():
     """Also read ~/.hermes/.env and ./.env so keys live in one place."""
     for env_file in (Path.cwd() / ".env", Path.home() / ".hermes" / ".env"):
         if env_file.exists():
-            for line in env_file.read_text().splitlines():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
                 if "=" in line and not line.lstrip().startswith("#"):
                     k, _, v = line.partition("=")
                     os.environ.setdefault(k.strip(), v.strip())
@@ -54,7 +54,7 @@ async def _session():
 
 def cmd_init(_args):
     env = Path.cwd() / ".env"
-    existing = env.read_text() if env.exists() else ""
+    existing = env.read_text(encoding="utf-8") if env.exists() else ""
     print("moss-brain setup — grab free keys at https://moss.dev (takes ~1 min)\n")
     for k in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY"):
         if k in existing:
@@ -72,7 +72,7 @@ def cmd_init(_args):
         storage = "cloud" if choice == "2" else "local"
         existing = existing.rstrip() + f"\nBRAIN_STORAGE={storage}\n"
         print(f"  BRAIN_STORAGE={storage}")
-    env.write_text(existing)
+    env.write_text(existing, encoding="utf-8")
     print(f"\nSaved {env}\nNext steps:\n"
           "  moss-brain ingest ~/Documents/notes    # index anything\n"
           "  moss-brain connect                     # see your brain\n"
@@ -90,7 +90,7 @@ def cmd_remember(args):
         text = " ".join(args.text).strip()
         now = datetime.now()
         stamp = now.strftime("%Y-%m-%d %H:%M")
-        doc_id = hashlib.md5(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
+        doc_id = hashlib.sha256(f"remember#{stamp}#{text[:40]}".encode()).hexdigest()[:16]
         await session.add_docs([DocumentInfo(
             id=doc_id, text=f"[remembered/{now:%Y-%m-%d} — {stamp}]\n{text}"[:4000])])
         from .store import persist
@@ -213,7 +213,7 @@ def cmd_hermes(args):
             sys.exit("~/.hermes/config.yaml not found — is Hermes installed? "
                      "(https://hermes-agent.nousresearch.com)")
         shutil.copy2(cfg_path, cfg_path.with_suffix(".yaml.bak"))
-        cfg = yaml.safe_load(cfg_path.read_text()) or {}
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         cfg.setdefault("mcp_servers", {})["moss-brain"] = server_block
         # the mcp toolset must be allowed on each platform for tools to fire
         pts = cfg.setdefault("platform_toolsets", {})
@@ -223,7 +223,7 @@ def cmd_hermes(args):
         cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
         env_path = Path.home() / ".hermes" / ".env"
-        existing = env_path.read_text() if env_path.exists() else ""
+        existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
         added = []
         for k in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY"):
             if k not in existing:

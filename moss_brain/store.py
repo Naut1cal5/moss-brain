@@ -58,4 +58,5 @@ def restore(session) -> bool:
         print(f"  ! local snapshot load failed ({exc}) — using cloud/re-embed")
         return False
     n = session.doc_count
-    return (n() if callable(n) else n or 0) > 0
+    count = n() if callable(n) else n
+    return isinstance(count, int) and count > 0

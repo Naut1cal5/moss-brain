@@ -42,7 +42,8 @@ async def build_graph(session, neighbors: int = 6, min_weight: float = 0.35):
             other = _source_of(hit)
             if other == src or other == "unknown":
                 continue
-            key = tuple(sorted((src, other)))
+            a, b = sorted((src, other))
+            key: tuple[str, str] = (a, b)
             edges[key] = max(edges[key], float(hit.score))
 
     edge_list = [

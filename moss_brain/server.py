@@ -18,8 +18,20 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+# mcp 2.x renamed FastMCP -> MCPServer (mcp.server.fastmcp is gone) and moved
+# streamable-http host/port from mcp.settings to run() kwargs. This import
+# adapts to both generations so moss-brain works with either installed.
+try:
+    from mcp.server.fastmcp import FastMCP
+
+    _MCP_LEGACY = True
+except ImportError:  # mcp>=2.0
+    from mcp.server.mcpserver import MCPServer as FastMCP
+
+    _MCP_LEGACY = False
+
 from moss import DocumentInfo, MossClient, QueryOptions
 
 VAULT = Path(os.environ.get("BRAIN_VAULT", "~/Documents/vault")).expanduser()
@@ -28,7 +40,11 @@ INDEX_NAME = os.environ.get("BRAIN_INDEX", "brain")
 mcp = FastMCP("moss-brain")
 
 _client: MossClient | None = None
-_session = None
+# `moss`'s Session type isn't visible to pyright (unresolved import above),
+# so this is typed Any rather than Optional[Any] -- the None-vs-populated
+# invariant is enforced by the `assert _session is not None` in `_sync()`
+# and by `_get_session()` always assigning before returning, not by the type.
+_session: Any = None
 _indexed: dict[str, float] = {}  # relpath -> mtime at index time
 
 
@@ -46,7 +62,7 @@ def _chunk(text: str, relpath: str) -> list[DocumentInfo]:
         if not body:
             continue
         prefix = f"[{relpath}" + (f" — {heading}]" if heading else "]")
-        doc_id = hashlib.md5(f"{relpath}#{i}".encode()).hexdigest()[:16]
+        doc_id = hashlib.sha256(f"{relpath}#{i}".encode()).hexdigest()[:16]
         docs.append(DocumentInfo(id=doc_id, text=f"{prefix}\n{heading}\n{body}"[:4000]))
     return docs
 
@@ -59,6 +75,7 @@ async def _get_session():
         _client = MossClient(
             os.environ["MOSS_PROJECT_ID"], os.environ["MOSS_PROJECT_KEY"]
         )
+        assert _client is not None  # just assigned above
         _session = await _client.session(index_name=INDEX_NAME)
         restore(_session)  # local snapshot first (BRAIN_STORAGE=local)
         if _doc_count(_session) > 0:
@@ -79,7 +96,12 @@ def _doc_count(session) -> int:
 
 
 async def _sync() -> tuple[int, int]:
-    """Index new/changed markdown files. Returns (files_synced, chunks_added)."""
+    """Index new/changed markdown files. Returns (files_synced, chunks_added).
+
+    Only ever called after `_get_session()` has populated `_session` (from
+    `_get_session` itself, or from `memory_reindex` which awaits it first).
+    """
+    assert _session is not None, "_sync() called before _get_session()"
     files_synced = chunks_added = 0
     for fp in VAULT.rglob("*.md"):
         rel = str(fp.relative_to(VAULT))
@@ -150,7 +172,7 @@ async def memory_remember(text: str) -> str:
     with fp.open("a", encoding="utf-8") as f:
         f.write(f"{header}- {hhmm} — {text.strip()}\n")
     rel = str(fp.relative_to(VAULT))
-    doc_id = hashlib.md5(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
+    doc_id = hashlib.sha256(f"{rel}#{hhmm}#{text[:40]}".encode()).hexdigest()[:16]
     await session.add_docs([DocumentInfo(
         id=doc_id, text=f"[{rel} — {day} {hhmm}]\n{text.strip()}"[:4000])])
     from .store import persist
@@ -208,9 +230,13 @@ def main(http: bool = False, port: int = 8765):
     if http:
         # streamable-http: for ChatGPT connectors, Gemini remote MCP, or any
         # client that can't spawn a local process. Endpoint: http://host:port/mcp
-        mcp.settings.host = "127.0.0.1"
-        mcp.settings.port = port
-        mcp.run(transport="streamable-http")
+        if _MCP_LEGACY:
+            mcp.settings.host = "127.0.0.1"
+            mcp.settings.port = port
+            mcp.run(transport="streamable-http")
+        else:
+            # mcp 2.x moved host/port from `mcp.settings` to run() kwargs.
+            mcp.run(transport="streamable-http", host="127.0.0.1", port=port)
     else:
         mcp.run()
 

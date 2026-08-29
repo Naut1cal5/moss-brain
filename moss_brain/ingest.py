@@ -50,7 +50,7 @@ def chunk_markdown(text: str, source: str) -> list[DocumentInfo]:
         if not body:
             continue
         prefix = f"[{source}" + (f" — {heading}]" if heading else "]")
-        doc_id = hashlib.md5(f"{source}#{i}".encode()).hexdigest()[:16]
+        doc_id = hashlib.sha256(f"{source}#{i}".encode()).hexdigest()[:16]
         docs.append(DocumentInfo(id=doc_id, text=sanitize(f"{prefix}\n{heading}\n{body}")[:4000]))
     return docs
 
