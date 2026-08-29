@@ -18,6 +18,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # mcp 2.x renamed FastMCP -> MCPServer (mcp.server.fastmcp is gone) and moved
 # streamable-http host/port from mcp.settings to run() kwargs. This import
@@ -39,7 +40,11 @@ INDEX_NAME = os.environ.get("BRAIN_INDEX", "brain")
 mcp = FastMCP("moss-brain")
 
 _client: MossClient | None = None
-_session = None
+# `moss`'s Session type isn't visible to pyright (unresolved import above),
+# so this is typed Any rather than Optional[Any] -- the None-vs-populated
+# invariant is enforced by the `assert _session is not None` in `_sync()`
+# and by `_get_session()` always assigning before returning, not by the type.
+_session: Any = None
 _indexed: dict[str, float] = {}  # relpath -> mtime at index time
 
 
@@ -70,6 +75,7 @@ async def _get_session():
         _client = MossClient(
             os.environ["MOSS_PROJECT_ID"], os.environ["MOSS_PROJECT_KEY"]
         )
+        assert _client is not None  # just assigned above
         _session = await _client.session(index_name=INDEX_NAME)
         restore(_session)  # local snapshot first (BRAIN_STORAGE=local)
         if _doc_count(_session) > 0:
@@ -90,7 +96,12 @@ def _doc_count(session) -> int:
 
 
 async def _sync() -> tuple[int, int]:
-    """Index new/changed markdown files. Returns (files_synced, chunks_added)."""
+    """Index new/changed markdown files. Returns (files_synced, chunks_added).
+
+    Only ever called after `_get_session()` has populated `_session` (from
+    `_get_session` itself, or from `memory_reindex` which awaits it first).
+    """
+    assert _session is not None, "_sync() called before _get_session()"
     files_synced = chunks_added = 0
     for fp in VAULT.rglob("*.md"):
         rel = str(fp.relative_to(VAULT))
