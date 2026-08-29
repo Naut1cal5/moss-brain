@@ -19,7 +19,18 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+# mcp 2.x renamed FastMCP -> MCPServer (mcp.server.fastmcp is gone) and moved
+# streamable-http host/port from mcp.settings to run() kwargs. This import
+# adapts to both generations so moss-brain works with either installed.
+try:
+    from mcp.server.fastmcp import FastMCP
+
+    _MCP_LEGACY = True
+except ImportError:  # mcp>=2.0
+    from mcp.server.mcpserver import MCPServer as FastMCP
+
+    _MCP_LEGACY = False
+
 from moss import DocumentInfo, MossClient, QueryOptions
 
 VAULT = Path(os.environ.get("BRAIN_VAULT", "~/Documents/vault")).expanduser()
@@ -208,9 +219,13 @@ def main(http: bool = False, port: int = 8765):
     if http:
         # streamable-http: for ChatGPT connectors, Gemini remote MCP, or any
         # client that can't spawn a local process. Endpoint: http://host:port/mcp
-        mcp.settings.host = "127.0.0.1"
-        mcp.settings.port = port
-        mcp.run(transport="streamable-http")
+        if _MCP_LEGACY:
+            mcp.settings.host = "127.0.0.1"
+            mcp.settings.port = port
+            mcp.run(transport="streamable-http")
+        else:
+            # mcp 2.x moved host/port from `mcp.settings` to run() kwargs.
+            mcp.run(transport="streamable-http", host="127.0.0.1", port=port)
     else:
         mcp.run()
 
